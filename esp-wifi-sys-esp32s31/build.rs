@@ -4,15 +4,17 @@ fn main() {
     // Put the linker script somewhere the linker can find it
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
-    // The ESP32-S31 blob set is smaller than the older chips'. Espressif ships
-    // `esp32-wifi-lib/esp32s31` (Wi-Fi) and `esp-phy-lib/esp32s31` (PHY/BT-BB)
-    // only; there is as yet no `coexist`, `regulatory`, `printf` or
-    // `btdm_app` for this chip, and `wpa_supplicant` is built from ESP-IDF
-    // source rather than shipped as a blob. Wi-Fi STA is the supported
-    // configuration here - see this crate's README.
+    // Espressif ships only 7 archives for the ESP32-S31 where the older chips
+    // get 14. `printf`, `regulatory` and `wpa_supplicant` are built from
+    // ESP-IDF v6.1 for this target instead - see this crate's README for how.
+    // `coexist` and `btdm_app` are still absent, so Wi-Fi STA is the supported
+    // configuration and Bluetooth/coexistence are out of scope.
     let libs = [
         "btbb",
         "core",
+        "printf",
+        "regulatory",
+        "wpa_supplicant",
         "espnow",
         "mesh",
         "net80211",

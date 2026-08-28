@@ -39,23 +39,61 @@ fn main() -> Result<()> {
         tools = PathBuf::from(std::env::var("ESP_TOOLS_DIR")?);
     }
 
+    // `headers`: the header root this chip's blobs were built against, relative
+    // to `c/`. The ESP32-S31 is only supported from ESP-IDF v6.1 on, and v6.1
+    // changed the Wi-Fi type surface (`wifi_osi_funcs_t` went v8 -> v9, and
+    // `esp_wifi_types_generic.h` / `esp_private/wifi.h` changed substantially).
+    // Giving it its own root keeps every v5.x chip byte-identical instead of
+    // migrating all of them at once - which is what upstream is still deciding
+    // (esp-rs/esp-hal#5961).
     let chips = [
-        ("esp32", "xtensa-esp-elf", Arch::Xtensa),
-        ("esp32s2", "xtensa-esp-elf", Arch::Xtensa),
-        ("esp32s3", "xtensa-esp-elf", Arch::Xtensa),
-        ("esp32c2", "riscv32-esp-elf", Arch::RiscV),
-        ("esp32c3", "riscv32-esp-elf", Arch::RiscV),
-        ("esp32h2", "riscv32-esp-elf", Arch::RiscV),
-        ("esp32c6", "riscv32-esp-elf", Arch::RiscV),
-        ("esp32c5", "riscv32-esp-elf", Arch::RiscV),
-        ("esp32c61", "riscv32-esp-elf", Arch::RiscV),
+        ("esp32", "xtensa-esp-elf", Arch::Xtensa, "."),
+        ("esp32s2", "xtensa-esp-elf", Arch::Xtensa, "."),
+        ("esp32s3", "xtensa-esp-elf", Arch::Xtensa, "."),
+        ("esp32c2", "riscv32-esp-elf", Arch::RiscV, "."),
+        ("esp32c3", "riscv32-esp-elf", Arch::RiscV, "."),
+        ("esp32h2", "riscv32-esp-elf", Arch::RiscV, "."),
+        ("esp32c6", "riscv32-esp-elf", Arch::RiscV, "."),
+        ("esp32c5", "riscv32-esp-elf", Arch::RiscV, "."),
+        ("esp32c61", "riscv32-esp-elf", Arch::RiscV, "."),
+        ("esp32s31", "riscv32-esp-elf", Arch::RiscV, "v6.1"),
     ];
 
-    for (chip, tool, arch) in chips {
-        generate_bindings_for_chip(chip, arch, &workspace, &tools, tool)?;
+    // Regenerate only the chips named on the command line, all of them when
+    // none are. Bindings pick up the sysroot's libc headers, so regenerating a
+    // chip against a different GCC release rewrites hundreds of incidental
+    // newlib lines in its `include.rs`. Touching one chip must not churn the
+    // other nine.
+    let only = std::env::args().skip(1).collect::<Vec<_>>();
+    let selected = chips
+        .iter()
+        .filter(|(chip, ..)| only.is_empty() || only.iter().any(|c| c == chip))
+        .collect::<Vec<_>>();
+    if selected.is_empty() {
+        return Err(anyhow!("no chip matched {only:?}"));
+    }
+    for (chip, tool, arch, headers) in selected {
+        generate_bindings_for_chip(chip, *arch, &workspace, &tools, tool, headers)?;
     }
 
     Ok(())
+}
+
+/// The installed GCC release under `~/.espressif/tools/<tool>/`. This used to
+/// be pinned to `esp-13.2.0_20230928`, which no longer matches what `espup`
+/// installs; the bindings only need the sysroot's C headers, so any release
+/// serves.
+fn toolchain_version(tool_dir: &Path) -> Result<String> {
+    let mut versions = std::fs::read_dir(tool_dir)
+        .map_err(|e| anyhow!("cannot read {}: {e}", tool_dir.display()))?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    versions.sort();
+    versions
+        .pop()
+        .ok_or_else(|| anyhow!("no toolchain release found in {}", tool_dir.display()))
 }
 
 fn generate_bindings_for_chip(
@@ -64,10 +102,11 @@ fn generate_bindings_for_chip(
     workspace: &Path,
     tools: &Path,
     tool: &str,
+    headers: &str,
 ) -> Result<()> {
-    let sysroot_path = tools.join(format!("{tool}/esp-13.2.0_20230928/{tool}"));
+    let sysroot_path = tools.join(tool).join(toolchain_version(&tools.join(tool))?).join(tool);
     let include_path = sysroot_path.join(format!("{tool}/include"));
-    let c_path = workspace.join("c");
+    let c_path = workspace.join("c").join(headers);
     let crate_path = workspace.join(format!("esp-wifi-sys-{chip}"));
 
     println!(

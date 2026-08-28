@@ -15,6 +15,12 @@ fn main() {
         "printf",
         "regulatory",
         "wpa_supplicant",
+        // picolibc, for the printf family the blobs call. Linked whole rather
+        // than cherry-picked: `vfprintf` drags in the float formatter, which
+        // drags in Ryu (`__dtoa_engine`, `__umul128`, `__pow5bits`, ...), and
+        // chasing that transitively by hand is how objects get missed. Archive
+        // semantics mean the linker still takes only what is referenced.
+        "picolibc",
         "espnow",
         "mesh",
         "net80211",
